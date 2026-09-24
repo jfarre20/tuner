@@ -89,12 +89,12 @@
 
 <section id="weather">
   <h2>WeatherStar</h2>
-  <div class="hint wiz-only" style="margin:0 0 10px">Optional. A Weather Channel "local forecast" channel, served by a local copy of <code>ws3kp</code> (git clone https://github.com/netbymatt/ws3kp, then <code>npm install</code> in it; needs Node.js). Pick that folder and enter your ZIP. Leave the folder empty to skip.</div>
+  <div class="hint wiz-only" style="margin:0 0 10px">A Weather Channel style "local forecast" channel after your last channel, built in (WeatherStar 3000 by netbymatt, forecasts from the US National Weather Service). Just enter your ZIP code.</div>
   <div class="grid">
-    <label>ws3kp folder</label><input type="text" id="weather_dir"><button class="small" data-browse="weather_dir">Browse…</button>
-    <label>Page URL</label><input type="text" id="weather_url" class="full" placeholder="http://localhost:8083/  (empty = no weather channel)">
+    <label>Weather channel</label><label class="full"><input type="checkbox" id="weather"> on</label>
     <label>ZIP code</label><input type="text" id="weather_zip" maxlength="5" class="full" placeholder="5 digits; looked up on next tuner start">
     <label>Location</label><span class="full" id="weather_location"></span>
+    <label>Custom page URL</label><input type="text" id="weather_url" class="full" placeholder="optional: leave empty for the built-in WeatherStar page">
   </div>
 </section>
 
@@ -103,6 +103,7 @@
   <div class="hint wiz-only" style="margin:0 0 10px">The CRT tube adds scanlines, curvature and noise (C toggles it in the tuner). FIT keeps each file's shape; STRETCH fills the window. All of this is also in the tuner's S menu.</div>
   <div class="toggles" style="margin-bottom:10px">
     <label><input type="checkbox" id="crt"> CRT tube</label>
+    <label><input type="checkbox" id="fullscreen"> Start fullscreen</label>
     <label>Aspect <select id="aspect"><option value="0">FIT</option><option value="1">4:3</option><option value="2">16:9</option><option value="3">STRETCH</option></select></label>
     <label>HUD colour <select id="hud"><option value="0">GREEN</option><option value="1">WHITE</option><option value="2">AMBER</option><option value="3">CYAN</option><option value="4">MAGENTA</option></select></label>
   </div>
@@ -149,8 +150,8 @@
 <script>
 const $ = id => document.getElementById(id);
 const post = o => window.chrome && window.chrome.webview && window.chrome.webview.postMessage(o);
-const BOOLS = ['crt','logos','clocks','ticker','bumpers','snow','music','clock_24h'];
-const TEXTS = ['content_dir','logo_dirs','bumper_dir','music_dir','weather_dir','weather_url','weather_zip'];
+const BOOLS = ['crt','fullscreen','weather','logos','clocks','ticker','bumpers','snow','music','clock_24h'];
+const TEXTS = ['content_dir','logo_dirs','bumper_dir','music_dir','weather_url','weather_zip'];
 const NUMS = ['channels','crt_curve','crt_scan','crt_noise','crt_vignette','overscan','aspect','hud'];
 let state = { settings: {}, lineup: { channels: [] }, logos: [] };
 let dirty = false;
@@ -289,9 +290,8 @@ $('wiznext').onclick = () => {
     if (!(+$('channels').value >= 1)) $('channels').value = 20;
   }
   if (STEPS[wizStep] === 'weather') {
-    // A ws3kp folder without a URL means "serve it locally".
-    if ($('weather_dir').value.trim() && !$('weather_url').value.trim()) $('weather_url').value = 'http://localhost:8083/';
-    if (!$('weather_dir').value.trim() && $('weather_url').value.trim() === 'http://localhost:8083/') $('weather_url').value = '';
+    const z = $('weather_zip').value.trim();
+    if ($('weather').checked && z && !/^\d{5}$/.test(z)) { status('ZIP code is 5 digits', true); $('weather_zip').focus(); return; }
   }
   if (wizStep === STEPS.length - 1) { const c = collect(); post({ cmd: 'launch', ...c }); return; }
   wizStep++; showStep();

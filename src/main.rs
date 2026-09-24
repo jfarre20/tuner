@@ -362,9 +362,85 @@ fn load_networks(logo_dirs: &str, bumper_names: &[String]) -> Vec<Network> {
         nets.swap(i, ((rng >> 33) % (i as u64 + 1)) as usize);
     }
     if nets.is_empty() {
-        nets.push(Network { name: "TUNER".into(), logo: None });
+        nets = FAKE_NETWORKS.iter().map(|n| Network { name: n.to_string(), logo: None }).collect();
+    }
+    // Anything without a PNG (invented networks, ident folders with no logo) gets a drawn one.
+    let font = fontdue::Font::from_bytes(OSD_FONT, fontdue::FontSettings::default()).expect("font");
+    for n in nets.iter_mut().filter(|n| n.logo.is_none()) {
+        n.logo = Some(text_logo(&font, &n.name));
     }
     nets
+}
+
+/// Made-up stations for a library with no logo or ident folders, so channels still look distinct.
+const FAKE_NETWORKS: &[&str] = &[
+    "KTNR 4", "WVHS", "KCRT 9", "WSNW", "METRO 5", "CABLE 12", "NITE OWL", "ROCKET TV", "PRIME 9", "SUNSET 3", "COMET", "STARLITE", "VORTEX",
+    "PIXEL TV", "NOVA 1", "ATLAS 22", "BLUE SKY", "MIDNITE", "RERUN", "LOCAL 6", "FREEWAY", "GALAXY", "RADAR 8", "HOMETOWN 2", "FUN HOUSE",
+    "PLAZA", "LASER", "TIDE 11", "KBOX", "WFLP",
+];
+
+/// A station bug drawn from the OSD font: plain white on an outline, white on a colored plate, or
+/// colored letters with a white outline, picked from the name so it never changes.
+fn text_logo(font: &fontdue::Font, name: &str) -> Logo {
+    let text = name.to_uppercase();
+    let px = 64.0;
+    let glyphs: Vec<(fontdue::Metrics, Vec<u8>)> = text.chars().map(|c| font.rasterize(c, px)).collect();
+    let lm = font.horizontal_line_metrics(px);
+    let (ascent, descent) = lm.map(|m| (m.ascent, m.descent)).unwrap_or((px * 0.8, -px * 0.2));
+    let pad = 12i32;
+    let w = glyphs.iter().map(|g| g.0.advance_width).sum::<f32>().ceil() as i32 + pad * 2;
+    let h = (ascent - descent).ceil() as i32 + pad * 2;
+    let (wu, hu) = (w.max(1) as usize, h.max(1) as usize);
+    let mut cov = vec![0u8; wu * hu];
+    let mut pen = pad as f32;
+    for (m, bmp) in &glyphs {
+        let x0 = pen as i32 + m.xmin;
+        let y0 = pad + ascent as i32 - (m.ymin + m.height as i32);
+        for gy in 0..m.height {
+            for gx in 0..m.width {
+                let (x, y) = (x0 + gx as i32, y0 + gy as i32);
+                if x >= 0 && y >= 0 && (x as usize) < wu && (y as usize) < hu {
+                    let d = &mut cov[y as usize * wu + x as usize];
+                    *d = (*d).max(bmp[gy * m.width + gx]);
+                }
+            }
+        }
+        pen += m.advance_width;
+    }
+    // Outline: coverage dilated by a few pixels.
+    let r = 4i32;
+    let mut outline = vec![0u8; wu * hu];
+    for y in 0..hu as i32 {
+        for x in 0..wu as i32 {
+            let mut m = 0u8;
+            for dy in -r..=r {
+                for dx in -r..=r {
+                    let (sx, sy) = (x + dx, y + dy);
+                    if sx >= 0 && sy >= 0 && (sx as usize) < wu && (sy as usize) < hu {
+                        m = m.max(cov[sy as usize * wu + sx as usize]);
+                    }
+                }
+            }
+            outline[y as usize * wu + x as usize] = m;
+        }
+    }
+    let hash = name.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+    const COLORS: [[u8; 3]; 6] = [[0xd8, 0x20, 0x20], [0x20, 0x60, 0xd8], [0x10, 0x90, 0x40], [0xe0, 0x90, 0x10], [0x90, 0x20, 0xc0], [0x10, 0xa0, 0xb0]];
+    let col = COLORS[(hash >> 8) as usize % COLORS.len()];
+    let style = hash % 3;
+    let mut rgba = vec![0u8; wu * hu * 4];
+    for i in 0..wu * hu {
+        let (t, o) = (cov[i] as u32, outline[i] as u32);
+        let (fg, bg, bga) = match style {
+            0 => ([255, 255, 255], [0, 0, 0], o),  // white on black outline
+            1 => ([255, 255, 255], col, 255),      // white on a colored plate
+            _ => (col, [255, 255, 255], o),        // colored on white outline
+        };
+        let a = t + bga * (255 - t) / 255;
+        let mix = |f: u8, b: u8| if a == 0 { 0 } else { ((f as u32 * t + b as u32 * bga * (255 - t) / 255) / a) as u8 };
+        rgba[i * 4..i * 4 + 4].copy_from_slice(&[mix(fg[0], bg[0]), mix(fg[1], bg[1]), mix(fg[2], bg[2]), a as u8]);
+    }
+    Logo { w: wu as u32, h: hu as u32, rgba }
 }
 
 /// Per-channel dressing, hashed from the channel number. Index 0 (guide) is a dummy.
@@ -1124,8 +1200,11 @@ fn prog_name(f: &FileInfo, max: usize) -> String {
     let name = match &f.title {
         Some(t) => t.clone(),
         None => {
-            let stem = Path::new(&f.path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-            stem.trim_end_matches("_raw").to_string()
+            // Tidy the file name; if it's only numbers / hashes, use the folder it's in.
+            let p = Path::new(&f.path);
+            let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let folder = p.parent().and_then(|d| d.file_name()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            tuner::clean_title(&stem).or_else(|| tuner::clean_title(&folder)).unwrap_or_else(|| "PROGRAM".into())
         }
     };
     name.to_uppercase().chars().take(max).collect()
@@ -1173,6 +1252,7 @@ fn fmt_left(secs: f64) -> String {
 // ---------------------------------------------------------------- static (snow) transition
 
 const STATIC_FADE: f32 = 0.10; // seconds to fade snow out once the new channel has a frame
+const CURSOR_IDLE: Duration = Duration::from_secs(2); // mouse pointer hides after this long still
 const SETTLE_SECS: f32 = 0.45; // horizontal-hold wobble after the snow clears
 const POWER_ON_SECS: f32 = 1.1; // tube warm-up on launch
 const POWER_OFF_SECS: f32 = 0.45; // raster collapse on Esc
@@ -1328,8 +1408,10 @@ struct App {
     vol_until: Instant, // volume bar visible until
     help: bool,         // remote-control legend overlay
     power_off: Option<Instant>, // Esc pressed: collapse the raster, then exit
-    node: Option<std::process::Child>, // local WeatherStar server, killed on exit
     started: bool,
+    cursor_at: Instant, // last mouse movement; the cursor hides after CURSOR_IDLE
+    cursor_hidden: bool,
+    alt_down: bool, // for Alt+Enter
     /// ms (from t0) of the last about_to_wait. A watchdog thread invalidates the window when this
     /// goes stale, which only happens inside Windows' modal move/size loop: WM_PAINT still gets
     /// through there, so RedrawRequested -> tick() keeps the video running while dragging.
@@ -1794,6 +1876,7 @@ impl App {
             ("G", "INTERACTIVE GUIDE (AGAIN: CLOSE)"),
             ("S", "SET UP MENU"),
             ("C", "CRT TUBE"),
+            ("F11, ALT+ENTER", "FULLSCREEN"),
             ("H / F1", "THIS SCREEN"),
             ("ESC", "POWER OFF"),
         ];
@@ -2092,6 +2175,12 @@ impl App {
         self.repaint();
     }
 
+    fn apply_fullscreen(&self) {
+        if let Some(w) = &self.window {
+            w.set_fullscreen(self.settings.fullscreen.then_some(winit::window::Fullscreen::Borderless(None)));
+        }
+    }
+
     /// Power off: mute, collapse the raster; tick() exits once the collapse has played out.
     fn power_down(&mut self) {
         if self.power_off.is_some() {
@@ -2154,7 +2243,19 @@ impl ApplicationHandler for App {
         if let Some(window) = self.window.clone() {
             if self.shared.weather.is_some() {
                 match web::Web::new(&window) {
-                    Ok(w) => self.web = Some(w),
+                    Ok(w) => {
+                        if self.settings.weather_url.is_empty() {
+                            match weather_folder() {
+                                Some(dir) => {
+                                    if let Err(e) = w.map_folder(WEATHER_HOST, &dir) {
+                                        eprintln!("weather: {e}");
+                                    }
+                                }
+                                None => eprintln!("weather: bundled ws3kp folder not found next to the exe"),
+                            }
+                        }
+                        self.web = Some(w);
+                    }
                     Err(e) => eprintln!("webview2: {e} (weather channel will be blank)"),
                 }
             }
@@ -2176,6 +2277,16 @@ impl ApplicationHandler for App {
 
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
+            WindowEvent::CursorMoved { .. } => {
+                self.cursor_at = Instant::now();
+                if self.cursor_hidden {
+                    self.cursor_hidden = false;
+                    if let Some(w) = &self.window {
+                        w.set_cursor_visible(true);
+                    }
+                }
+            }
+            WindowEvent::ModifiersChanged(m) => self.alt_down = m.state().alt_key(),
             WindowEvent::CloseRequested => {
                 // The X behaves like the power button: collapse the raster, then exit (tick()).
                 // A second X while it's collapsing quits at once.
@@ -2193,6 +2304,12 @@ impl ApplicationHandler for App {
             WindowEvent::RedrawRequested => self.tick(el),
             WindowEvent::KeyboardInput { event: KeyEvent { physical_key: PhysicalKey::Code(code), state: ElementState::Pressed, .. }, .. } => {
                 if self.power_off.is_some() {
+                    return;
+                }
+                if code == KeyCode::F11 || (self.alt_down && matches!(code, KeyCode::Enter | KeyCode::NumpadEnter)) {
+                    self.settings.fullscreen = !self.settings.fullscreen;
+                    self.settings.save();
+                    self.apply_fullscreen();
                     return;
                 }
                 let n = self.shared.slots.len() as isize;
@@ -2231,6 +2348,9 @@ impl ApplicationHandler for App {
                     if dir != 0 && i != MENU_ZIP {
                         self.settings.adjust(i, dir);
                         self.settings.save();
+                        if i == MENU_FULLSCREEN {
+                            self.apply_fullscreen();
+                        }
                         if self.cur == 0 {
                             let _ = self.cmd.send(Cmd::Music(self.guide_auto && self.settings.music));
                         }
@@ -2352,6 +2472,12 @@ impl ApplicationHandler for App {
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         self.heartbeat.store(self.t0.elapsed().as_millis() as u64, Ordering::Relaxed);
+        if !self.cursor_hidden && self.cursor_at.elapsed() > CURSOR_IDLE {
+            self.cursor_hidden = true;
+            if let Some(w) = &self.window {
+                w.set_cursor_visible(false);
+            }
+        }
         if !self.entry.is_empty() && self.entry_at.elapsed() > Duration::from_millis(1500) {
             self.commit_entry();
         }
@@ -2378,9 +2504,8 @@ impl ApplicationHandler for App {
                 }
             }
         }
-        // Preload the WeatherStar page once the local server has had a moment to start (and any
-        // startup ZIP lookup is done).
-        if !self.web_navigated && self.web.is_some() && self.geo_rx.is_none() && self.t0.elapsed() > Duration::from_millis(2500) {
+        // Preload the WeatherStar page once any startup ZIP lookup is done.
+        if !self.web_navigated && self.web.is_some() && self.geo_rx.is_none() {
             self.web_navigated = true;
             self.web.as_ref().unwrap().navigate(&self.settings.weather_page().unwrap_or_default());
         }
@@ -2879,7 +3004,7 @@ fn load_everything(job: LoadJob, tx: &std::sync::mpsc::Sender<Progress>) -> Resu
     // configured, is N+1 (no schedule either).
     let mut scheds = build_schedules(&files, nchan, &styles, &nets, &manual);
     scheds.insert(0, Schedule { programs: Vec::new(), total: 0.0 });
-    let weather = settings.weather_page().is_some().then(|| {
+    let weather = (cfg!(windows) && settings.weather_page().is_some()).then(|| {
         scheds.push(Schedule { programs: Vec::new(), total: 0.0 });
         scheds.len() - 1
     });
@@ -2906,7 +3031,6 @@ struct RunArgs {
     start_ch: usize,
     shot_ms: u32,
     audio_stream: Option<cpal::Stream>,
-    node: Option<std::process::Child>,
     proxy: winit::event_loop::EventLoopProxy<()>,
 }
 
@@ -3005,7 +3129,11 @@ impl ApplicationHandler for Boot {
         if self.window.is_some() {
             return;
         }
-        let attrs = Window::default_attributes().with_title("TUNER").with_window_icon(tuner::window_icon()).with_inner_size(winit::dpi::LogicalSize::new(1280, 720));
+        let attrs = Window::default_attributes()
+            .with_title("TUNER")
+            .with_window_icon(tuner::window_icon())
+            .with_inner_size(winit::dpi::LogicalSize::new(1280, 720))
+            .with_fullscreen(self.settings.fullscreen.then_some(winit::window::Fullscreen::Borderless(None)));
         let window = Arc::new(el.create_window(attrs).expect("window"));
         let size = window.inner_size();
         #[cfg(d3d)]
@@ -3123,8 +3251,10 @@ impl App {
             vol_until: now,
             help: false,
             power_off: None,
-            node: run.node,
             started: false,
+            cursor_at: now,
+            cursor_hidden: false,
+            alt_down: false,
             heartbeat: Arc::new(AtomicU64::new(0)),
             bench_left: run.bench,
             bench_next: now + Duration::from_millis(1500),
@@ -3135,15 +3265,6 @@ impl App {
         }
     }
 }
-
-/// A child console process gets no window of its own (we have no console to share).
-#[cfg(windows)]
-fn hide_console(cmd: &mut std::process::Command) {
-    use std::os::windows::process::CommandExt;
-    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-}
-#[cfg(not(windows))]
-fn hide_console(_cmd: &mut std::process::Command) {}
 
 /// Loading screen first, then the tuner, in one event loop.
 enum Stage {
@@ -3213,21 +3334,6 @@ fn main() {
     if args.iter().any(|a| a == "--crt") {
         settings.crt = true;
     }
-    // Start the local WeatherStar server first: it needs a second or two to come up.
-    let mut node = None;
-    if settings.weather_page().is_some() && !settings.weather_dir.is_empty() && Path::new(&settings.weather_dir).join("index.mjs").is_file() {
-        let port = settings.weather_url.rsplit(':').next().and_then(|p| p.split('/').next()).and_then(|p| p.parse::<u16>().ok()).unwrap_or(8083);
-        let mut cmd = std::process::Command::new("node");
-        cmd.arg("index.mjs").current_dir(&settings.weather_dir).env("WS3KP_PORT", port.to_string()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-        hide_console(&mut cmd);
-        match cmd.spawn() {
-            Ok(c) => {
-                println!("weather: ws3kp on port {port} from {}", settings.weather_dir);
-                node = Some(c);
-            }
-            Err(e) => eprintln!("weather: could not start node ({e}); using {} as is", settings.weather_url),
-        }
-    }
     let (audio, audio_stream) = match start_audio() {
         Some((a, s)) => (Some(a), Some(s)),
         None => {
@@ -3273,23 +3379,12 @@ fn main() {
         rx,
         noise_rng: 0x2545F4914F6CDD1D,
         done: None,
-        run: Some(RunArgs { bench, start_ch, shot_ms, audio_stream, node, proxy }),
+        run: Some(RunArgs { bench, start_ch, shot_ms, audio_stream, proxy }),
         heartbeat: Arc::new(AtomicU64::new(0)),
         alive: Arc::new(AtomicBool::new(true)),
     });
     event_loop.run_app(&mut stage).unwrap();
-    match &mut stage {
-        Stage::Run(a) => {
-            a.shared.stop.store(true, Ordering::Relaxed);
-            if let Some(c) = &mut a.node {
-                let _ = c.kill();
-            }
-        }
-        Stage::Boot(b) => {
-            if let Some(c) = b.run.as_mut().and_then(|r| r.node.as_mut()) {
-                let _ = c.kill();
-            }
-        }
-        Stage::Switching => {}
+    if let Stage::Run(a) = &stage {
+        a.shared.stop.store(true, Ordering::Relaxed);
     }
 }

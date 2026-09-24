@@ -30,8 +30,9 @@ pub struct Settings {
     pub clock_24h: bool,
     pub logo_dirs: String,   // ';'-separated folders of PNG logos
     pub bumper_dir: String,  // folder tree of idents, one subfolder per network
-    pub weather_dir: String, // ws3kp checkout to run with node (empty = don't start one)
-    pub weather_url: String, // where the WeatherStar page is served (empty = no weather channel)
+    pub weather: bool,       // WeatherStar channel after the last regular channel (applies at startup)
+    pub weather_url: String, // empty = the bundled ws3kp page; else a page to show instead
+    pub fullscreen: bool,    // borderless fullscreen (F11 / Alt+Enter toggles and saves)
     pub weather_zip: String, // US ZIP typed in the menu; geocoded into the fields below
     pub weather_location: String,
     pub weather_lat: f64,
@@ -71,7 +72,13 @@ impl Lineup {
     }
 
     pub fn load() -> Lineup {
-        std::fs::read_to_string(Self::path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+        match std::fs::read_to_string(Self::path()) {
+            Ok(t) => serde_json::from_str(strip_bom(&t)).unwrap_or_else(|e| {
+                eprintln!("lineup: {} is not valid JSON ({e}); ignoring it", Self::path().display());
+                Lineup::default()
+            }),
+            Err(_) => Lineup::default(),
+        }
     }
 
     pub fn save(&self) -> std::io::Result<()> {
@@ -99,8 +106,9 @@ impl Default for Settings {
             clock_24h: false,
             logo_dirs: LOGO_DIRS.into(),
             bumper_dir: BUMPER_DIR.into(),
-            weather_dir: String::new(),
-            weather_url: String::new(), // the wizard sets it when a ws3kp folder is chosen
+            weather: true,
+            weather_url: String::new(),
+            fullscreen: false,
             weather_zip: String::new(),
             weather_location: "Cleveland, OH".into(),
             weather_lat: 41.4993,
@@ -112,8 +120,24 @@ impl Default for Settings {
     }
 }
 
+/// Virtual host the bundled WeatherStar page is served from (WebView2 folder mapping).
+pub const WEATHER_HOST: &str = "ws3kp.tuner";
+
+/// The bundled ws3kp page: `ws3kp` next to the exe (release zip), else the source tree (dev builds).
+pub fn weather_folder() -> Option<PathBuf> {
+    let exe_dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
+    [exe_dir.join("ws3kp"), PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets").join("ws3kp")]
+        .into_iter()
+        .find(|p| p.join("index.html").is_file())
+}
+
 pub const ASPECTS: &[&str] = &["FIT", "4:3", "16:9", "STRETCH"];
 pub const HUD_COLORS: &[(&str, u32)] = &[("GREEN", 0x00_2c_f5_3c), ("WHITE", 0x00_f0_f0_f0), ("AMBER", 0x00_ff_b0_20), ("CYAN", 0x00_30_e0_f0), ("MAGENTA", 0x00_f0_40_d0)];
+
+/// Notepad and PowerShell 5 write UTF-8 with a byte-order mark, which serde_json rejects.
+fn strip_bom(t: &str) -> &str {
+    t.strip_prefix('\u{feff}').unwrap_or(t)
+}
 
 /// Where the JSON files live: next to the exe when that folder is writable (portable install),
 /// otherwise %LOCALAPPDATA%\tuner (e.g. installed under Program Files).
@@ -147,9 +171,24 @@ impl Settings {
     }
 
     pub fn load() -> Settings {
-        let s: Settings = std::fs::read_to_string(Self::path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-        s.save(); // write defaults / new fields so the file is editable
-        s
+        match std::fs::read_to_string(Self::path()) {
+            Ok(t) => match serde_json::from_str::<Settings>(strip_bom(&t)) {
+                Ok(s) => {
+                    s.save(); // adds any new fields so the file stays complete and editable
+                    s
+                }
+                // A hand edit with a typo: run on defaults but leave the file alone to be fixed.
+                Err(e) => {
+                    eprintln!("settings: {} is not valid JSON ({e}); using defaults, file left as is", Self::path().display());
+                    Settings::default()
+                }
+            },
+            Err(_) => {
+                let s = Settings::default();
+                s.save();
+                s
+            }
+        }
     }
 
     pub fn save(&self) {
@@ -182,18 +221,19 @@ impl Settings {
 
     /// Full WeatherStar URL: location + kiosk mode (auto-play, no controls).
     pub fn weather_page(&self) -> Option<String> {
-        if self.weather_url.is_empty() {
+        if !self.weather {
             return None;
         }
+        let base = if self.weather_url.is_empty() { format!("https://{WEATHER_HOST}/index.html") } else { self.weather_url.clone() };
         let q: String = self.weather_location.bytes().map(|b| match b {
             b' ' => "+".to_string(),
             b',' => "%2C".to_string(),
             b => (b as char).to_string(),
         }).collect();
-        let sep = if self.weather_url.contains('?') { "&" } else { "?" };
+        let sep = if base.contains('?') { "&" } else { "?" };
         Some(format!(
             "{}{sep}latLonQuery={q}&latLon=%7B%22lat%22%3A{}%2C%22lon%22%3A{}%7D&settings-kiosk-checkbox=true",
-            self.weather_url, self.weather_lat, self.weather_lon
+            base, self.weather_lat, self.weather_lon
         ))
     }
 
@@ -226,9 +266,12 @@ pub const MENU: &[(&str, bool)] = &[
     ("SNOW ON TUNE", false),
     ("HOLD MUSIC", false),
     ("24 HOUR CLOCK", false),
+    ("FULLSCREEN", false),
+    ("WEATHER CHANNEL", true),
     ("WEATHER ZIP", false),
 ];
-pub const MENU_ZIP: usize = 15;
+pub const MENU_FULLSCREEN: usize = 15;
+pub const MENU_ZIP: usize = 17;
 
 pub fn onoff(b: bool) -> String {
     (if b { "ON" } else { "OFF" }).to_string()
@@ -253,6 +296,8 @@ impl Settings {
             12 => onoff(self.snow),
             13 => onoff(self.music),
             14 => onoff(self.clock_24h),
+            15 => onoff(self.fullscreen),
+            16 => onoff(self.weather),
             _ => if self.weather_zip.is_empty() { "-----".into() } else { self.weather_zip.clone() },
         }
     }
@@ -277,6 +322,8 @@ impl Settings {
             12 => self.snow = !self.snow,
             13 => self.music = !self.music,
             14 => self.clock_24h = !self.clock_24h,
+            15 => self.fullscreen = !self.fullscreen,
+            16 => self.weather = !self.weather,
             _ => {}
         }
     }

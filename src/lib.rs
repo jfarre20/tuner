@@ -11,6 +11,9 @@ pub mod web {
             Err("web view not available on this platform".into())
         }
         pub fn navigate(&self, _url: &str) {}
+        pub fn map_folder(&self, _host: &str, _folder: &std::path::Path) -> Result<(), String> {
+            Ok(())
+        }
         pub fn navigate_html(&self, _html: &str) {}
         pub fn on_message(&self, _f: impl Fn(String) + 'static) {}
         pub fn post(&self, _json: &str) {}
@@ -118,4 +121,55 @@ pub fn window_icon() -> Option<winit::window::Icon> {
         _ => return None,
     };
     winit::window::Icon::from_rgba(rgba, info.width, info.height).ok()
+}
+
+/// Turn a file stem into something that reads like a program title: separators become spaces,
+/// release junk (resolution, codecs, rip source, bracketed group tags) and machine noise (long
+/// digit runs, hashes) are dropped. None when nothing wordy is left, so the caller can fall back.
+pub fn clean_title(stem: &str) -> Option<String> {
+    const JUNK: &[&str] = &[
+        "480p", "576p", "720p", "1080p", "1080i", "2160p", "4k", "uhd", "hd", "sd", "x264", "x265", "h264", "h265", "hevc", "avc", "xvid", "divx",
+        "aac", "ac3", "dts", "mp3", "webrip", "web-dl", "webdl", "web", "bluray", "blu-ray", "brrip", "bdrip", "dvdrip", "hdtv", "hdrip", "10bit",
+        "8bit", "hdr", "remux", "proper", "repack", "raw", "final", "copy",
+    ];
+    // Bracketed tags ([Group], {hash}) go entirely; parentheses keep their contents (years).
+    let mut s = String::new();
+    let mut depth = 0;
+    for c in stem.chars() {
+        match c {
+            '[' | '{' => depth += 1,
+            ']' | '}' => depth = (depth - 1).max(0),
+            _ if depth == 0 => s.push(c),
+            _ => {}
+        }
+    }
+    let s = s.replace(['_', '.', '(', ')'], " ");
+    let keep: Vec<&str> = s
+        .split_whitespace()
+        .filter(|t| {
+            let l = t.to_ascii_lowercase();
+            let digits = t.chars().all(|c| c.is_ascii_digit());
+            let hexish = t.len() >= 12 && t.chars().all(|c| c.is_ascii_hexdigit());
+            !(JUNK.contains(&l.as_str()) || (digits && t.len() >= 6) || hexish)
+        })
+        .collect();
+    let out = keep.join(" ");
+    let out = out.trim_matches(|c: char| c == '-' || c.is_whitespace()).to_string();
+    out.chars().any(|c| c.is_alphabetic()).then_some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clean_title;
+
+    #[test]
+    fn titles() {
+        assert_eq!(clean_title("19700121_0346_68e16f13e7108191811dd572270b2d66"), None);
+        assert_eq!(clean_title("The.Simpsons.S04E12.720p.WEB-DL.x264").as_deref(), Some("The Simpsons S04E12"));
+        assert_eq!(clean_title("[SubsGroup] Cowboy Bebop - 05 [1080p][ABCD1234]").as_deref(), Some("Cowboy Bebop - 05"));
+        assert_eq!(clean_title("Back to the Future (1985) BluRay").as_deref(), Some("Back to the Future 1985"));
+        assert_eq!(clean_title("weather_report_raw").as_deref(), Some("weather report"));
+        assert_eq!(clean_title("ch003").as_deref(), Some("ch003"));
+        assert_eq!(clean_title("VID_20231105_203344").as_deref(), Some("VID"));
+    }
 }

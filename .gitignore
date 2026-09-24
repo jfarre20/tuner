@@ -7,6 +7,7 @@
 *.lnk
 !docs/*.png
 !assets/icon_64.png
+!assets/ws3kp/**
 tuner_settings.json
 tuner_lineup.json
 *_crash.log

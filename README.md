@@ -43,13 +43,14 @@ The CRT pass is optional on both.
 - **CRT pass.** Phosphor triads, scanlines, interference, barrel curvature, vignette, rounded
   bezel. Toggle with C; curvature, scanline depth, noise and vignette are tunable in the menu.
 - **Channels dress their picture.** Every channel is assigned a network from your logo folders
-  (fixed per channel number). About half show a translucent logo bug in a corner, a quarter run a
+  (fixed per channel number); networks without a PNG, or every channel when you have no logo
+  folder at all, get a drawn station bug and a made-up call sign. About half show a translucent logo bug in a corner, a quarter run a
   small clock, a fifth run a lower-third news crawl with headlines from `assets/headlines.txt`.
 - **Station idents.** A bumper from `<idents folder>\<Network>\` plays between programs, matched to
   the channel's network folder when one exists. The guide and banner skip idents when saying what's on.
-- **WeatherStar 3000.** The last channel is a local [ws3kp](https://github.com/netbymatt/ws3kp)
-  page in a WebView2 child window: tuner starts the Node server itself and points the page at
-  your ZIP. Snow, then the forecast.
+- **WeatherStar 3000.** The last channel is [ws3kp](https://github.com/netbymatt/ws3kp) (bundled,
+  MIT) in a WebView2 child window, pointed at your ZIP code. No server or install: the page is
+  served from disk and fetches forecasts from the National Weather Service. Snow, then the forecast.
 - **Set up menu (S).** Black VCR-style menu: CRT tube and its four knobs, overscan/underscan,
   aspect (FIT / 4:3 / 16:9 / STRETCH), HUD colour, logos, clocks, ticker, idents, snow, hold
   music, 24-hour clock, and a WEATHER ZIP row you type digits into. Saved to
@@ -73,6 +74,7 @@ The CRT pass is optional on both.
 | I | Info banner |
 | S | Set up menu (Up/Down row, Left/Right change, digits + Enter on WEATHER ZIP) |
 | C | CRT pass |
+| F11 / Alt+Enter | Fullscreen (remembered) |
 | H / F1 | Remote legend |
 | Esc | Power off |
 
@@ -124,12 +126,14 @@ menu doesn't edit:
 | --- | --- |
 | `logo_dirs` | `;`-separated folders of PNG network logos. The file stem is the network name (`MTV (US).png` is `MTV`) |
 | `bumper_dir` | Folder tree of idents, one subfolder per network. Subfolders without a logo still become networks |
-| `weather_dir` | A ws3kp checkout; `node index.mjs` is started there on launch. Empty = don't start one |
-| `weather_url` | Where the WeatherStar page is served. Empty = no weather channel |
+| `weather` | WeatherStar channel on/off (after the last regular channel) |
+| `weather_url` | Empty = the bundled page; set it to show some other page on that channel instead |
+| `fullscreen` | Start fullscreen (F11 / Alt+Enter toggles and saves it) |
 | `weather_zip` | Set from the menu; looked up via zippopotam.us into `weather_lat`/`weather_lon`/`weather_location` |
 
-For the weather channel: `git clone https://github.com/netbymatt/ws3kp` somewhere, `npm install`
-in it, and point `weather_dir` at it. Needs Node and the WebView2 runtime (ships with Edge).
+The weather channel needs only the WebView2 runtime (ships with Edge) and a US ZIP code. Program
+names come from file tags, else a tidied file name (release tags, resolutions and hashes removed),
+else the folder name.
 
 Esc or closing the window prints tune-latency percentiles (keypress to first presented frame).
 
@@ -141,8 +145,8 @@ editor. Both are small launchers for `bin\tuner.exe` and `bin\tuner-setup.exe`, 
 `bin\` with the FFmpeg DLLs; settings are written there too (or under `%LOCALAPPDATA%\tuner` if
 that folder is read-only). Requirements: Windows
 10 or later and a Direct3D 11 GPU. Linux: `tuner-<version>-linux-x86_64.tar.gz`, needs the distro's
-FFmpeg shared libraries and Vulkan or OpenGL drivers. Optional on Windows: the WebView2 runtime (ships with Edge) for
-`tuner-setup.exe` and the weather channel, and Node.js for the weather channel's local server.
+FFmpeg shared libraries and Vulkan or OpenGL drivers. On Windows the WebView2 runtime (ships with
+Edge) is used by `tuner-setup.exe` and the weather channel.
 
 If something goes wrong at startup the tuner shows a dialog and writes `tuner_crash.log` next to
 the exe. A second double-click while it's running does nothing (single instance).
@@ -212,6 +216,7 @@ wgpu-render`.
   inserts one after every program, so "now/next" walks past them.
 - **Weather.** The weather channel has an empty schedule; tuning it parks the decode thread and
   shows the WebView2 control (a child HWND, so it paints above the D3D11 swapchain and outside the
-  CRT pass). The Node server is a child process killed on exit.
+  CRT pass). The page is `assets/ws3kp`, mapped into WebView2 as a virtual host, so nothing runs
+  besides the tuner; see `assets/ws3kp/VENDORED.md`.
 
 Font: [VCR OSD Mono](https://www.dafont.com/vcr-osd-mono.font) by Riciery Leal.

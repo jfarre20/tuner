@@ -72,6 +72,16 @@ impl Web {
         }
     }
 
+    /// Serve `folder` at https://`host`/ (WebView2 virtual host; no server process needed).
+    pub fn map_folder(&self, host: &str, folder: &std::path::Path) -> std::result::Result<(), String> {
+        use windows::core::Interface;
+        unsafe {
+            let wv3: ICoreWebView2_3 = self.webview.cast().map_err(|e| format!("WebView2 too old for folder mapping: {e}"))?;
+            wv3.SetVirtualHostNameToFolderMapping(&HSTRING::from(host), &HSTRING::from(folder.as_os_str()), COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW)
+                .map_err(|e| e.to_string())
+        }
+    }
+
     /// Load an in-memory page (the setup tool's UI).
     pub fn navigate_html(&self, html: &str) {
         unsafe {

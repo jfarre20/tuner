@@ -28,20 +28,22 @@ foreach ($dll in @('avcodec', 'avformat', 'avutil', 'swresample', 'swscale', 'av
 }
 Copy-Item README.md $stage
 Copy-Item assets\headlines.txt "$stage\bin"
+Copy-Item -Recurse assets\ws3kp "$stage\bin\ws3kp"   # bundled WeatherStar page
 @"
 TUNER $ver
 
 Double-click TUNER.exe. The first run opens the set up wizard: pick your
-video folder, optionally logo / ident / music folders and a WeatherStar
-checkout, then Finish & launch. "TUNER Setup.exe" reopens the editor later.
+video folder, optionally logo / ident / music folders and your ZIP code for
+the weather channel, then Finish & launch. "TUNER Setup.exe" reopens the
+editor later. F11 or Alt+Enter toggles fullscreen.
 Press H in the tuner for the remote legend, S for the set up menu.
 
 Everything else is in bin\ (the real exes, FFmpeg DLLs, headlines.txt).
 Settings live in bin\tuner_settings.json and bin\tuner_lineup.json
 (or %LOCALAPPDATA%\tuner when this folder isn't writable).
 
-Needs: Windows 10+, a D3D11 GPU. Optional: WebView2 runtime (ships with Edge)
-and Node.js for the WeatherStar channel.
+Needs: Windows 10+, a D3D11 GPU, and the WebView2 runtime (ships with Edge;
+used by the set up tool and the weather channel).
 "@ | Set-Content -Encoding utf8 "$stage\START HERE.txt"
 
 $zip = "dist\tuner-$ver-win64.zip"
