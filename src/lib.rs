@@ -123,6 +123,61 @@ pub fn window_icon() -> Option<winit::window::Icon> {
     winit::window::Icon::from_rgba(rgba, info.width, info.height).ok()
 }
 
+use winit::keyboard::KeyCode;
+
+/// Media and remote-style keys mapped onto the tuner's own keys. Volume and mute keys are left
+/// alone: the OS already changes the system volume on those, and doing it twice would double up.
+pub fn remote_key(code: KeyCode) -> KeyCode {
+    match code {
+        KeyCode::MediaTrackNext | KeyCode::PageUp => KeyCode::ArrowUp,
+        KeyCode::MediaTrackPrevious | KeyCode::PageDown => KeyCode::ArrowDown,
+        KeyCode::MediaPlayPause => KeyCode::KeyI,
+        KeyCode::BrowserBack => KeyCode::Backspace,
+        c => c,
+    }
+}
+
+/// What the gamepad's Back (B / Circle) button should mean right now.
+#[derive(Clone, Copy, Default)]
+pub struct PadCtx {
+    pub menu: bool,  // set up menu open
+    pub help: bool,  // remote legend open
+    pub guide: bool, // interactive guide open
+}
+
+/// Gamepad button -> remote key. D-pad changes channel (or moves the cursor), A selects, B backs
+/// out of whatever is open (else Recall), Y guide, X info, Start set up menu, Select legend,
+/// bumpers volume, stick clicks CRT / mute.
+pub fn pad_key(b: gilrs::Button, ctx: PadCtx) -> Option<KeyCode> {
+    use gilrs::Button::*;
+    Some(match b {
+        DPadUp => KeyCode::ArrowUp,
+        DPadDown => KeyCode::ArrowDown,
+        DPadLeft => KeyCode::ArrowLeft,
+        DPadRight => KeyCode::ArrowRight,
+        South => KeyCode::Enter,
+        East if ctx.menu => KeyCode::KeyS,
+        East if ctx.help => KeyCode::KeyH,
+        East if ctx.guide => KeyCode::KeyG,
+        East => KeyCode::Backspace,
+        North => KeyCode::KeyG,
+        West => KeyCode::KeyI,
+        Start => KeyCode::KeyS,
+        Select => KeyCode::KeyH,
+        LeftTrigger => KeyCode::Minus,
+        RightTrigger => KeyCode::Equal,
+        LeftThumb => KeyCode::KeyC,
+        RightThumb => KeyCode::KeyM,
+        _ => return None,
+    })
+}
+
+/// Held buttons that auto-repeat (channel surfing, volume).
+pub fn pad_repeats(b: gilrs::Button) -> bool {
+    use gilrs::Button::*;
+    matches!(b, DPadUp | DPadDown | DPadLeft | DPadRight | LeftTrigger | RightTrigger)
+}
+
 /// Turn a file stem into something that reads like a program title: separators become spaces,
 /// release junk (resolution, codecs, rip source, bracketed group tags) and machine noise (long
 /// digit runs, hashes) are dropped. None when nothing wordy is left, so the caller can fall back.
@@ -160,7 +215,25 @@ pub fn clean_title(stem: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::clean_title;
+    use super::{clean_title, pad_key, remote_key, PadCtx};
+    use gilrs::Button;
+    use winit::keyboard::KeyCode;
+
+    #[test]
+    fn keys() {
+        assert_eq!(remote_key(KeyCode::MediaTrackNext), KeyCode::ArrowUp);
+        assert_eq!(remote_key(KeyCode::PageDown), KeyCode::ArrowDown);
+        assert_eq!(remote_key(KeyCode::AudioVolumeUp), KeyCode::AudioVolumeUp); // left to the OS
+        assert_eq!(remote_key(KeyCode::KeyG), KeyCode::KeyG);
+        let none = PadCtx::default();
+        assert_eq!(pad_key(Button::DPadUp, none), Some(KeyCode::ArrowUp));
+        assert_eq!(pad_key(Button::South, none), Some(KeyCode::Enter));
+        assert_eq!(pad_key(Button::East, none), Some(KeyCode::Backspace));
+        assert_eq!(pad_key(Button::East, PadCtx { menu: true, ..none }), Some(KeyCode::KeyS));
+        assert_eq!(pad_key(Button::East, PadCtx { help: true, ..none }), Some(KeyCode::KeyH));
+        assert_eq!(pad_key(Button::East, PadCtx { guide: true, ..none }), Some(KeyCode::KeyG));
+        assert_eq!(pad_key(Button::Mode, none), None); // never mapped to power off
+    }
 
     #[test]
     fn titles() {

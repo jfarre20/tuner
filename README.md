@@ -74,9 +74,30 @@ The CRT pass is optional on both.
 | I | Info banner |
 | S | Set up menu (Up/Down row, Left/Right change, digits + Enter on WEATHER ZIP) |
 | C | CRT pass |
+| Page Up / Down, Media Next / Previous | Channel +1 / -1 (same as Up / Down) |
+| Media Play/Pause | Info banner |
 | F11 / Alt+Enter | Fullscreen (remembered) |
 | H / F1 | Remote legend |
 | Esc | Power off |
+
+Volume and mute keys on a keyboard are left to the OS (they change the system volume); use + / -
+for the TV's own volume bar.
+
+### Gamepad
+
+Any controller the OS sees (Xbox, PlayStation, generic; Windows and Linux) works as a remote:
+
+| Button | Action |
+| --- | --- |
+| D-pad | Up / Down channel, Left / Right +-10 (hold to surf); moves the cursor in the guide and menu |
+| A / Cross | Enter (info banner, tune the guide cursor, change a menu value) |
+| B / Circle | Back: closes the menu, legend or guide, otherwise Recall |
+| Y / Triangle | Interactive guide |
+| X / Square | Info banner |
+| Start | Set up menu |
+| Select / Share | Remote legend |
+| LB / RB | Volume - / + (hold to repeat) |
+| Left / right stick click | CRT tube / Mute |
 
 ## Running
 
@@ -184,7 +205,7 @@ defaults on first run next to the binary, or under `~/.config/tuner`).
 Debian / Ubuntu prerequisites:
 
 ```
-sudo apt install build-essential pkg-config clang libclang-dev   libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev   libavdevice-dev libavfilter-dev libasound2-dev libvulkan-dev mesa-vulkan-drivers   libxkbcommon-dev libwayland-dev libx11-dev
+sudo apt install build-essential pkg-config clang libclang-dev   libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev   libavdevice-dev libavfilter-dev libasound2-dev libvulkan-dev mesa-vulkan-drivers   libxkbcommon-dev libwayland-dev libx11-dev libudev-dev
 curl https://sh.rustup.rs -sSf | sh
 ./build-linux.sh                 # or: cargo build --release (sets LIBCLANG_PATH for you)
 ./target/release/tuner /path/to/videos --channels 40

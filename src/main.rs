@@ -1252,6 +1252,8 @@ fn fmt_left(secs: f64) -> String {
 // ---------------------------------------------------------------- static (snow) transition
 
 const STATIC_FADE: f32 = 0.10; // seconds to fade snow out once the new channel has a frame
+const PAD_REPEAT_DELAY: Duration = Duration::from_millis(400); // held D-pad: first repeat
+const PAD_REPEAT: Duration = Duration::from_millis(130); // then this often
 const CURSOR_IDLE: Duration = Duration::from_secs(2); // mouse pointer hides after this long still
 const SETTLE_SECS: f32 = 0.45; // horizontal-hold wobble after the snow clears
 const POWER_ON_SECS: f32 = 1.1; // tube warm-up on launch
@@ -1412,6 +1414,8 @@ struct App {
     cursor_at: Instant, // last mouse movement; the cursor hides after CURSOR_IDLE
     cursor_hidden: bool,
     alt_down: bool, // for Alt+Enter
+    pad: Option<gilrs::Gilrs>,
+    pad_held: Option<(gilrs::Button, Instant)>, // D-pad held: next auto-repeat time
     /// ms (from t0) of the last about_to_wait. A watchdog thread invalidates the window when this
     /// goes stale, which only happens inside Windows' modal move/size loop: WM_PAINT still gets
     /// through there, so RedrawRequested -> tick() keeps the video running while dragging.
@@ -1877,6 +1881,7 @@ impl App {
             ("S", "SET UP MENU"),
             ("C", "CRT TUBE"),
             ("F11, ALT+ENTER", "FULLSCREEN"),
+            ("GAMEPAD", "D-PAD CH  A OK  B BACK  Y GUIDE"),
             ("H / F1", "THIS SCREEN"),
             ("ESC", "POWER OFF"),
         ];
@@ -2175,6 +2180,202 @@ impl App {
         self.repaint();
     }
 
+    /// One remote-control key: from the keyboard, or translated from a media key or a gamepad
+    /// button (see tuner::remote_key / tuner::pad_key).
+    fn on_key(&mut self, code: KeyCode) {
+        let code = tuner::remote_key(code);
+        if self.power_off.is_some() {
+            return;
+        }
+        if code == KeyCode::F11 || (self.alt_down && matches!(code, KeyCode::Enter | KeyCode::NumpadEnter)) {
+            self.settings.fullscreen = !self.settings.fullscreen;
+            self.settings.save();
+            self.apply_fullscreen();
+            return;
+        }
+        let n = self.shared.slots.len() as isize;
+        if let Some(i) = self.menu {
+            let len = MENU.len();
+            if i == MENU_ZIP {
+                if let Some(d) = digit_of(code) {
+                    if self.menu_zip.len() < 5 {
+                        self.menu_zip.push(d);
+                    }
+                    self.repaint();
+                    return;
+                }
+                if code == KeyCode::Backspace {
+                    self.menu_zip.pop();
+                    self.repaint();
+                    return;
+                }
+            }
+            let mut dir = 0;
+            match code {
+                KeyCode::ArrowUp => self.menu = Some((i + len - 1) % len),
+                KeyCode::ArrowDown => self.menu = Some((i + 1) % len),
+                KeyCode::ArrowLeft => dir = -1,
+                KeyCode::ArrowRight => dir = 1,
+                KeyCode::Enter | KeyCode::NumpadEnter => {
+                    if i == MENU_ZIP {
+                        self.apply_zip();
+                    } else {
+                        dir = 1;
+                    }
+                }
+                KeyCode::KeyS | KeyCode::Escape => self.menu = None,
+                _ => {}
+            }
+            if dir != 0 && i != MENU_ZIP {
+                self.settings.adjust(i, dir);
+                self.settings.save();
+                if i == MENU_FULLSCREEN {
+                    self.apply_fullscreen();
+                }
+                if self.cur == 0 {
+                    let _ = self.cmd.send(Cmd::Music(self.guide_auto && self.settings.music));
+                }
+            }
+            self.repaint();
+            return;
+        }
+        if self.help && !matches!(code, KeyCode::KeyH | KeyCode::F1 | KeyCode::Escape) {
+            self.help = false; // any key dismisses the legend, then acts normally
+        }
+        if let Some(d) = digit_of(code) {
+            let nd = self.digits();
+            if self.entry.len() < nd {
+                self.entry.push(d);
+                self.entry_at = Instant::now();
+                self.osd.until = self.entry_at + OSD_HOLD;
+                self.repaint();
+            }
+            if self.entry.len() == nd {
+                self.commit_entry();
+            }
+            return;
+        }
+        let delta: isize = match code {
+            KeyCode::ArrowUp => 1,
+            KeyCode::ArrowDown => -1,
+            KeyCode::ArrowRight => 10,
+            KeyCode::ArrowLeft => -10,
+            KeyCode::Enter | KeyCode::NumpadEnter => {
+                if self.entry.is_empty() {
+                    self.select();
+                } else {
+                    self.commit_entry();
+                }
+                return;
+            }
+            KeyCode::Backspace | KeyCode::KeyR => {
+                // Recall: back to the previous channel (never the guide).
+                self.entry.clear();
+                let last = self.last_ch;
+                if last != 0 && last != self.cur && last < n as usize {
+                    self.tune(last);
+                }
+                return;
+            }
+            KeyCode::Equal | KeyCode::NumpadAdd => {
+                self.set_volume(1);
+                return;
+            }
+            KeyCode::Minus | KeyCode::NumpadSubtract => {
+                self.set_volume(-1);
+                return;
+            }
+            KeyCode::KeyM => {
+                self.toggle_mute();
+                return;
+            }
+            KeyCode::KeyI => {
+                self.select();
+                return;
+            }
+            KeyCode::KeyG => {
+                self.entry.clear();
+                if self.cur == 0 && !self.guide_auto {
+                    // Already in the interactive guide: G closes it.
+                    let last = self.last_ch.max(1).min(n as usize - 1);
+                    self.tune(last);
+                } else {
+                    self.open_guide();
+                }
+                return;
+            }
+            KeyCode::KeyH | KeyCode::F1 => {
+                self.help = !self.help;
+                self.repaint();
+                return;
+            }
+            KeyCode::KeyC => {
+                self.settings.crt = !self.settings.crt;
+                self.settings.save();
+                self.repaint();
+                return;
+            }
+            KeyCode::KeyS => {
+                self.help = false;
+                self.menu = Some(0);
+                self.menu_zip = self.settings.weather_zip.clone();
+                self.repaint();
+                return;
+            }
+            KeyCode::Escape => {
+                if self.help {
+                    self.help = false;
+                    self.repaint();
+                    return;
+                }
+                self.power_down();
+                return;
+            }
+            _ => return,
+        };
+        self.entry.clear();
+        if self.cur == 0 && !self.guide_auto {
+            // Cursor on a list: Up is toward lower channel numbers (up the screen).
+            self.guide_move(-delta);
+            return;
+        }
+        let next = (self.cur as isize + delta).rem_euclid(n) as usize;
+        self.tune(next);
+    }
+
+    /// Gamepad buttons become remote keys. A held D-pad repeats like a held keyboard key.
+    fn poll_pad(&mut self) {
+        let mut pressed = Vec::new();
+        if let Some(g) = &mut self.pad {
+            while let Some(ev) = g.next_event() {
+                match ev.event {
+                    gilrs::EventType::ButtonPressed(b, _) => pressed.push(b),
+                    gilrs::EventType::ButtonReleased(b, _) if self.pad_held.is_some_and(|h| h.0 == b) => self.pad_held = None,
+                    _ => {}
+                }
+            }
+        }
+        let now = Instant::now();
+        for b in pressed {
+            let ctx = tuner::PadCtx { menu: self.menu.is_some(), help: self.help, guide: self.cur == 0 && !self.guide_auto };
+            if let Some(k) = tuner::pad_key(b, ctx) {
+                self.on_key(k);
+                if tuner::pad_repeats(b) {
+                    self.pad_held = Some((b, now + PAD_REPEAT_DELAY));
+                }
+            }
+        }
+        if let Some((b, at)) = self.pad_held {
+            if now >= at {
+                let ctx = tuner::PadCtx { menu: self.menu.is_some(), help: self.help, guide: self.cur == 0 && !self.guide_auto };
+                if let Some(k) = tuner::pad_key(b, ctx) {
+                    self.on_key(k);
+                }
+                self.pad_held = Some((b, now + PAD_REPEAT));
+            }
+        }
+    }
+
     fn apply_fullscreen(&self) {
         if let Some(w) = &self.window {
             w.set_fullscreen(self.settings.fullscreen.then_some(winit::window::Fullscreen::Borderless(None)));
@@ -2302,165 +2503,7 @@ impl ApplicationHandler for App {
             // never runs; WM_PAINT still arrives (the watchdog thread keeps requesting it), so
             // advance playback from here.
             WindowEvent::RedrawRequested => self.tick(el),
-            WindowEvent::KeyboardInput { event: KeyEvent { physical_key: PhysicalKey::Code(code), state: ElementState::Pressed, .. }, .. } => {
-                if self.power_off.is_some() {
-                    return;
-                }
-                if code == KeyCode::F11 || (self.alt_down && matches!(code, KeyCode::Enter | KeyCode::NumpadEnter)) {
-                    self.settings.fullscreen = !self.settings.fullscreen;
-                    self.settings.save();
-                    self.apply_fullscreen();
-                    return;
-                }
-                let n = self.shared.slots.len() as isize;
-                if let Some(i) = self.menu {
-                    let len = MENU.len();
-                    if i == MENU_ZIP {
-                        if let Some(d) = digit_of(code) {
-                            if self.menu_zip.len() < 5 {
-                                self.menu_zip.push(d);
-                            }
-                            self.repaint();
-                            return;
-                        }
-                        if code == KeyCode::Backspace {
-                            self.menu_zip.pop();
-                            self.repaint();
-                            return;
-                        }
-                    }
-                    let mut dir = 0;
-                    match code {
-                        KeyCode::ArrowUp => self.menu = Some((i + len - 1) % len),
-                        KeyCode::ArrowDown => self.menu = Some((i + 1) % len),
-                        KeyCode::ArrowLeft => dir = -1,
-                        KeyCode::ArrowRight => dir = 1,
-                        KeyCode::Enter | KeyCode::NumpadEnter => {
-                            if i == MENU_ZIP {
-                                self.apply_zip();
-                            } else {
-                                dir = 1;
-                            }
-                        }
-                        KeyCode::KeyS | KeyCode::Escape => self.menu = None,
-                        _ => {}
-                    }
-                    if dir != 0 && i != MENU_ZIP {
-                        self.settings.adjust(i, dir);
-                        self.settings.save();
-                        if i == MENU_FULLSCREEN {
-                            self.apply_fullscreen();
-                        }
-                        if self.cur == 0 {
-                            let _ = self.cmd.send(Cmd::Music(self.guide_auto && self.settings.music));
-                        }
-                    }
-                    self.repaint();
-                    return;
-                }
-                if self.help && !matches!(code, KeyCode::KeyH | KeyCode::F1 | KeyCode::Escape) {
-                    self.help = false; // any key dismisses the legend, then acts normally
-                }
-                if let Some(d) = digit_of(code) {
-                    let nd = self.digits();
-                    if self.entry.len() < nd {
-                        self.entry.push(d);
-                        self.entry_at = Instant::now();
-                        self.osd.until = self.entry_at + OSD_HOLD;
-                        self.repaint();
-                    }
-                    if self.entry.len() == nd {
-                        self.commit_entry();
-                    }
-                    return;
-                }
-                let delta: isize = match code {
-                    KeyCode::ArrowUp => 1,
-                    KeyCode::ArrowDown => -1,
-                    KeyCode::ArrowRight => 10,
-                    KeyCode::ArrowLeft => -10,
-                    KeyCode::Enter | KeyCode::NumpadEnter => {
-                        if self.entry.is_empty() {
-                            self.select();
-                        } else {
-                            self.commit_entry();
-                        }
-                        return;
-                    }
-                    KeyCode::Backspace | KeyCode::KeyR => {
-                        // Recall: back to the previous channel (never the guide).
-                        self.entry.clear();
-                        let last = self.last_ch;
-                        if last != 0 && last != self.cur && last < n as usize {
-                            self.tune(last);
-                        }
-                        return;
-                    }
-                    KeyCode::Equal | KeyCode::NumpadAdd => {
-                        self.set_volume(1);
-                        return;
-                    }
-                    KeyCode::Minus | KeyCode::NumpadSubtract => {
-                        self.set_volume(-1);
-                        return;
-                    }
-                    KeyCode::KeyM => {
-                        self.toggle_mute();
-                        return;
-                    }
-                    KeyCode::KeyI => {
-                        self.select();
-                        return;
-                    }
-                    KeyCode::KeyG => {
-                        self.entry.clear();
-                        if self.cur == 0 && !self.guide_auto {
-                            // Already in the interactive guide: G closes it.
-                            let last = self.last_ch.max(1).min(n as usize - 1);
-                            self.tune(last);
-                        } else {
-                            self.open_guide();
-                        }
-                        return;
-                    }
-                    KeyCode::KeyH | KeyCode::F1 => {
-                        self.help = !self.help;
-                        self.repaint();
-                        return;
-                    }
-                    KeyCode::KeyC => {
-                        self.settings.crt = !self.settings.crt;
-                        self.settings.save();
-                        self.repaint();
-                        return;
-                    }
-                    KeyCode::KeyS => {
-                        self.help = false;
-                        self.menu = Some(0);
-                        self.menu_zip = self.settings.weather_zip.clone();
-                        self.repaint();
-                        return;
-                    }
-                    KeyCode::Escape => {
-                        if self.help {
-                            self.help = false;
-                            self.repaint();
-                            return;
-                        }
-                        self.power_down();
-                        return;
-                    }
-                    _ => return,
-                };
-                self.entry.clear();
-                if self.cur == 0 && !self.guide_auto {
-                    // Cursor on a list: Up is toward lower channel numbers (up the screen).
-                    self.guide_move(-delta);
-                    return;
-                }
-                let next = (self.cur as isize + delta).rem_euclid(n) as usize;
-                self.tune(next);
-            }
+            WindowEvent::KeyboardInput { event: KeyEvent { physical_key: PhysicalKey::Code(code), state: ElementState::Pressed, .. }, .. } => self.on_key(code),
             _ => {}
         }
     }
@@ -2472,6 +2515,7 @@ impl ApplicationHandler for App {
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         self.heartbeat.store(self.t0.elapsed().as_millis() as u64, Ordering::Relaxed);
+        self.poll_pad();
         if !self.cursor_hidden && self.cursor_at.elapsed() > CURSOR_IDLE {
             self.cursor_hidden = true;
             if let Some(w) = &self.window {
@@ -3255,6 +3299,14 @@ impl App {
             cursor_at: now,
             cursor_hidden: false,
             alt_down: false,
+            pad: match gilrs::Gilrs::new() {
+                Ok(g) => Some(g),
+                Err(e) => {
+                    eprintln!("gamepad: {e}");
+                    None
+                }
+            },
+            pad_held: None,
             heartbeat: Arc::new(AtomicU64::new(0)),
             bench_left: run.bench,
             bench_next: now + Duration::from_millis(1500),
