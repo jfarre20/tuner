@@ -1427,6 +1427,9 @@ struct App {
     dump_next: bool,
     start_ch: usize,
     shot_at: Option<Instant>, // --shot MS: dump one frame then exit (for headless checks)
+    persist: bool,            // remember channel/volume (off for bench and --shot runs)
+    persist_dirty: bool,
+    persist_at: Instant,      // last write of the remembered state
 }
 
 impl App {
@@ -1454,6 +1457,10 @@ impl App {
         }
         if ch != self.cur && self.cur != 0 {
             self.last_ch = self.cur;
+        }
+        if ch != 0 && self.shared.weather != Some(ch) && self.settings.last_channel != ch {
+            self.settings.last_channel = ch;
+            self.persist_dirty = true;
         }
         self.cur = ch;
         if weather || !self.settings.snow {
@@ -2068,6 +2075,7 @@ impl App {
             }
         }
         if self.power_off.is_some_and(|t| t.elapsed().as_secs_f32() >= POWER_OFF_SECS + 0.15) {
+            self.flush_persist(true);
             self.print_stats();
             el.exit();
             return;
@@ -2168,6 +2176,9 @@ impl App {
         let v = (a.volume.load(Ordering::Relaxed) as i32 + delta).clamp(0, VOL_MAX as i32) as u32;
         a.volume.store(v, Ordering::Relaxed);
         a.muted.store(false, Ordering::Relaxed);
+        self.settings.volume = v;
+        self.settings.muted = false;
+        self.persist_dirty = true;
         self.vol_until = Instant::now() + VOL_HOLD;
         self.repaint();
     }
@@ -2176,6 +2187,8 @@ impl App {
         let Some(a) = &self.shared.audio else { return };
         let m = !a.muted.load(Ordering::Relaxed);
         a.muted.store(m, Ordering::Relaxed);
+        self.settings.muted = m;
+        self.persist_dirty = true;
         self.vol_until = Instant::now() + VOL_HOLD;
         self.repaint();
     }
@@ -2383,10 +2396,20 @@ impl App {
     }
 
     /// Power off: mute, collapse the raster; tick() exits once the collapse has played out.
+    /// Write the remembered channel/volume if it changed; `force` skips the 2 s throttle.
+    fn flush_persist(&mut self, force: bool) {
+        if self.persist && self.persist_dirty && (force || self.persist_at.elapsed() >= Duration::from_secs(2)) {
+            self.settings.save();
+            self.persist_dirty = false;
+            self.persist_at = Instant::now();
+        }
+    }
+
     fn power_down(&mut self) {
         if self.power_off.is_some() {
             return;
         }
+        self.flush_persist(true);
         self.power_off = Some(Instant::now());
         self.menu = None;
         self.help = false;
@@ -2492,6 +2515,7 @@ impl ApplicationHandler for App {
                 // The X behaves like the power button: collapse the raster, then exit (tick()).
                 // A second X while it's collapsing quits at once.
                 if self.power_off.is_some() {
+                    self.flush_persist(true);
                     self.print_stats();
                     el.exit();
                 } else {
@@ -2515,6 +2539,7 @@ impl ApplicationHandler for App {
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         self.heartbeat.store(self.t0.elapsed().as_millis() as u64, Ordering::Relaxed);
+        self.flush_persist(false);
         self.poll_pad();
         if !self.cursor_hidden && self.cursor_at.elapsed() > CURSOR_IDLE {
             self.cursor_hidden = true;
@@ -3314,6 +3339,9 @@ impl App {
             dump_next: false,
             start_ch: run.start_ch.min(shared.scheds.len() - 1),
             shot_at: (run.shot_ms > 0).then(|| now + Duration::from_millis(run.shot_ms as u64)),
+            persist: run.bench == 0 && run.shot_ms == 0,
+            persist_dirty: false,
+            persist_at: now,
         }
     }
 }
@@ -3380,9 +3408,9 @@ fn main() {
         return;
     }
     let bench = arg_num(&args, "--bench", 0);
-    let start_ch = arg_num(&args, "--start", 1) as usize;
     let shot_ms = arg_num(&args, "--shot", 0);
     let mut settings = Settings::load();
+    let start_ch = pick_start(args.iter().any(|a| a == "--start").then(|| arg_num(&args, "--start", 1) as usize), settings.last_channel);
     if args.iter().any(|a| a == "--crt") {
         settings.crt = true;
     }
@@ -3393,6 +3421,10 @@ fn main() {
             (None, None)
         }
     };
+    if let Some(a) = &audio {
+        a.volume.store(settings.volume.min(VOL_MAX), Ordering::Relaxed);
+        a.muted.store(settings.muted, Ordering::Relaxed);
+    }
     // One D3D11 device for everything: ffmpeg's D3D11VA decoders and our presenter. `--sw` forces
     // software decode (the presenter then uploads yuv420p planes instead).
     let hw = if args.iter().any(|a| a == "--sw") { None } else { HwDev::create() };
