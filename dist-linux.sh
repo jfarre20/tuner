@@ -9,6 +9,7 @@ cargo build --release
 stage="dist/tuner-$ver-linux-x86_64"
 rm -rf "$stage"; mkdir -p "$stage"
 cp target/release/tuner README.md assets/headlines.txt "$stage/"
+cp LICENSE NOTICES.md "$stage/"
 cat > "$stage/START HERE.txt" <<EOF
 TUNER $ver (Linux)
 
