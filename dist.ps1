@@ -27,6 +27,7 @@ foreach ($dll in @('avcodec', 'avformat', 'avutil', 'swresample', 'swscale', 'av
     Get-ChildItem "$FfmpegDir\bin\$dll-*.dll" -ErrorAction SilentlyContinue | Copy-Item -Destination "$stage\bin"
 }
 Copy-Item README.md $stage
+Copy-Item LICENSE, NOTICES.md $stage
 Copy-Item assets\headlines.txt "$stage\bin"
 Copy-Item -Recurse assets\ws3kp "$stage\bin\ws3kp"   # bundled WeatherStar page
 @"

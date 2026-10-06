@@ -241,3 +241,7 @@ wgpu-render`.
   besides the tuner; see `assets/ws3kp/VENDORED.md`.
 
 Font: [VCR OSD Mono](https://www.dafont.com/vcr-osd-mono.font) by Riciery Leal.
+
+## License
+
+GPL-3.0-or-later. See [LICENSE](LICENSE) and [NOTICES.md](NOTICES.md).
