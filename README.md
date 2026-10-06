@@ -2,6 +2,8 @@
 
 # tuner
 
+[![CI](https://github.com/jfarre20/tuner/actions/workflows/ci.yml/badge.svg)](https://github.com/jfarre20/tuner/actions/workflows/ci.yml)
+
 A 90s cable box for a folder of video files.
 
 Point it at a directory and it deals the files across N always-on channels, each a looping
@@ -194,6 +196,11 @@ cargo build --release
 
 Three binaries come out: `tuner.exe`, `tuner-setup.exe`, and `launcher.exe` (the stub `dist.ps1`
 copies to the top of the zip as `TUNER.exe` / `TUNER Setup.exe`).
+
+### Releases
+
+Pushing a `v*` tag (for example `v1.2.0`) runs `.github/workflows/release.yml`, which builds the
+Windows zip and the Linux tarball and attaches both to a draft GitHub Release for review.
 
 ### Linux
 
