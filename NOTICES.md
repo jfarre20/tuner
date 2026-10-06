@@ -33,13 +33,14 @@ Licenses as given in the crates.io metadata for the versions in `Cargo.lock`. Ru
 | wgpu | MIT OR Apache-2.0 |
 | cpal | Apache-2.0 |
 | gilrs | MIT OR Apache-2.0 |
-| fontdue | MIT OR Apache-2.0 |
+| fontdue | MIT OR Apache-2.0 OR Zlib |
 | png | MIT OR Apache-2.0 |
 | serde | MIT OR Apache-2.0 |
 | ureq | MIT OR Apache-2.0 |
 | webview2-com | MIT |
 | windows | MIT OR Apache-2.0 |
 | chrono | MIT OR Apache-2.0 |
+| ffmpeg-next (Rust wrapper for FFmpeg) | WTFPL |
 
 ## Network services used (not bundled)
 
