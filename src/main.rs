@@ -66,6 +66,14 @@ struct FileInfo {
     /// Station ident / bumper (from the bumpers folder), not a program.
     #[serde(default)]
     bumper: bool,
+    /// Commercial from the ads folder, not a program.
+    #[serde(default)]
+    ad: bool,
+}
+
+/// Station idents and commercials are filler: never dealt as programs, never "now" or "next".
+fn is_filler(f: &FileInfo) -> bool {
+    f.bumper || f.ad
 }
 
 /// Best human-readable title from a file's tags: title, then description, then comment; also
@@ -89,7 +97,7 @@ fn probe(path: &Path) -> Option<FileInfo> {
     let duration = if duration > 0.0 { duration } else { ictx.duration() as f64 / ffi::AV_TIME_BASE as f64 };
     let (w, h) = unsafe { ((*p.as_ptr()).width as u32, (*p.as_ptr()).height as u32) };
     let title = title_from_tags(&ictx.metadata(), Some(&st.metadata()));
-    Some(FileInfo { path: path.to_string_lossy().into_owned(), duration, width: w, height: h, title, bumper: false })
+    Some(FileInfo { path: path.to_string_lossy().into_owned(), duration, width: w, height: h, title, bumper: false, ad: false })
 }
 
 fn walk_videos(dir: &Path, recursive: bool, out: &mut Vec<PathBuf>) {
@@ -185,7 +193,7 @@ impl Schedule {
         let mut left = dur(i) - off;
         let mut frac = (off / dur(i).max(1e-3)) as f32;
         let mut guard = 0;
-        while files[self.programs[j].file].bumper && guard < m {
+        while is_filler(&files[self.programs[j].file]) && guard < m {
             j = (j + 1) % m;
             left += dur(j);
             frac = 0.0;
@@ -193,7 +201,7 @@ impl Schedule {
         }
         let mut k = (j + 1) % m;
         guard = 0;
-        while files[self.programs[k].file].bumper && guard < m {
+        while is_filler(&files[self.programs[k].file]) && guard < m {
             k = (k + 1) % m;
             guard += 1;
         }
@@ -216,14 +224,14 @@ struct Manual {
 /// alphabetical); every other channel gets a share of the remaining library, dealt round-robin
 /// after a deterministic shuffle. With bumpers, a station ident follows every program: the
 /// channel's own network's if that folder exists (or the folder the lineup names), else any.
-fn build_schedules(files: &[FileInfo], n: usize, styles: &[ChanStyle], nets: &[Network], manual: &HashMap<usize, Manual>) -> Vec<Schedule> {
+fn build_schedules(files: &[FileInfo], n: usize, styles: &[ChanStyle], nets: &[Network], manual: &HashMap<usize, Manual>, commercial_secs: f64, ads_per_break: usize) -> Vec<Schedule> {
     let mut rng: u64 = 0x5EED_CAB1_E700_0001;
     let mut next = move || {
         rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         rng >> 33
     };
     let pinned: std::collections::HashSet<usize> = manual.values().flat_map(|m| m.files.iter().copied()).collect();
-    let mut order: Vec<usize> = (0..files.len()).filter(|&i| !files[i].bumper && !pinned.contains(&i)).collect();
+    let mut order: Vec<usize> = (0..files.len()).filter(|&i| !is_filler(&files[i]) && !pinned.contains(&i)).collect();
     for i in (1..order.len()).rev() {
         let r = next();
         order.swap(i, (r % (i as u64 + 1)) as usize);
@@ -236,16 +244,29 @@ fn build_schedules(files: &[FileInfo], n: usize, styles: &[ChanStyle], nets: &[N
         by_net.entry(folder.to_lowercase()).or_default().push(b);
     }
     let mut chans: Vec<Schedule> = (0..n).map(|_| Schedule { programs: Vec::new(), total: 0.0 }).collect();
-    // Program, then (maybe) an ident, appended to channel `ch` (1-based).
+    let all_ads: Vec<usize> = (0..files.len()).filter(|&i| files[i].ad).collect();
+    let mut since_break = vec![0.0f64; n];
+    let mut breaks = vec![0u64; n];
+    // Program, then (maybe) a commercial break, then (maybe) an ident, appended to channel `ch` (1-based).
     let mut push = |chans: &mut Vec<Schedule>, ch: usize, f: usize| {
         let c = &mut chans[ch - 1];
         c.programs.push(Program { file: f, start: c.total });
         c.total += files[f].duration;
-        if all_bumpers.is_empty() {
-            return;
-        }
         let want = manual.get(&ch).map(|m| m.idents.trim().to_lowercase()).unwrap_or_default();
         if want == "off" {
+            return;
+        }
+        since_break[ch - 1] += files[f].duration;
+        if !all_ads.is_empty() && tuner::break_due(since_break[ch - 1], commercial_secs) {
+            for k in tuner::pick_ads(all_ads.len(), ads_per_break, tuner::break_seed(ch, breaks[ch - 1])) {
+                let a = all_ads[k];
+                c.programs.push(Program { file: a, start: c.total });
+                c.total += files[a].duration;
+            }
+            breaks[ch - 1] += 1;
+            since_break[ch - 1] = 0.0;
+        }
+        if all_bumpers.is_empty() {
             return;
         }
         let net = if want.is_empty() || want == "auto" { styles.get(ch).map(|s| nets[s.net].name.to_lowercase()).unwrap_or_default() } else { want };
@@ -3016,6 +3037,16 @@ fn load_everything(job: LoadJob, tx: &std::sync::mpsc::Sender<Progress>) -> Resu
         println!("bumpers: {} idents from {}", b.len(), settings.bumper_dir);
         files.extend(b);
     }
+    // Commercials: a flat folder (or tree) of clips, flagged like idents.
+    if settings.commercials && !settings.commercial_dir.is_empty() && Path::new(&settings.commercial_dir).is_dir() {
+        status("indexing commercials".into());
+        let mut a = load_or_build_index(Path::new(&settings.commercial_dir), true);
+        for f in &mut a {
+            f.ad = true;
+        }
+        println!("commercials: {} clips", a.len());
+        files.extend(a);
+    }
     let mut bumper_names: Vec<String> = files
         .iter()
         .filter(|f| f.bumper)
@@ -3071,7 +3102,7 @@ fn load_everything(job: LoadJob, tx: &std::sync::mpsc::Sender<Progress>) -> Resu
     status(format!("building {} channels", nchan));
     // Channel 0 is the guide (no schedule); real channels are 1..=N; the weather page, if
     // configured, is N+1 (no schedule either).
-    let mut scheds = build_schedules(&files, nchan, &styles, &nets, &manual);
+    let mut scheds = build_schedules(&files, nchan, &styles, &nets, &manual, settings.commercial_break_secs as f64, settings.commercials_per_break as usize);
     scheds.insert(0, Schedule { programs: Vec::new(), total: 0.0 });
     let weather = (cfg!(windows) && settings.weather_page().is_some()).then(|| {
         scheds.push(Schedule { programs: Vec::new(), total: 0.0 });

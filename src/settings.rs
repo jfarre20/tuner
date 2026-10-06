@@ -43,6 +43,10 @@ pub struct Settings {
     pub last_channel: usize, // resumed at launch unless --start is given
     pub volume: u32,         // 0..=VOL_MAX, restored at launch
     pub muted: bool,
+    pub commercials: bool,   // ad breaks between programs (applies at startup)
+    pub commercial_dir: String, // folder of ad clips; empty = no commercials
+    pub commercial_break_secs: u32, // target program time between breaks
+    pub commercials_per_break: u32, // ads per break
 }
 
 /// Matches VOL_DEFAULT in main.rs (not imported to avoid a circular dependency).
@@ -130,6 +134,10 @@ impl Default for Settings {
             last_channel: 1,
             volume: VOLUME_DEFAULT,
             muted: false,
+            commercials: true,
+            commercial_dir: String::new(),
+            commercial_break_secs: 300,
+            commercials_per_break: 3,
         }
     }
 }
@@ -283,9 +291,11 @@ pub const MENU: &[(&str, bool)] = &[
     ("FULLSCREEN", false),
     ("WEATHER CHANNEL", true),
     ("WEATHER ZIP", false),
+    ("COMMERCIALS", true),
 ];
 pub const MENU_FULLSCREEN: usize = 15;
 pub const MENU_ZIP: usize = 17;
+pub const MENU_COMMERCIALS: usize = 18;
 
 pub fn onoff(b: bool) -> String {
     (if b { "ON" } else { "OFF" }).to_string()
@@ -312,6 +322,7 @@ impl Settings {
             14 => onoff(self.clock_24h),
             15 => onoff(self.fullscreen),
             16 => onoff(self.weather),
+            MENU_COMMERCIALS => onoff(self.commercials),
             _ => if self.weather_zip.is_empty() { "-----".into() } else { self.weather_zip.clone() },
         }
     }
@@ -338,6 +349,7 @@ impl Settings {
             14 => self.clock_24h = !self.clock_24h,
             15 => self.fullscreen = !self.fullscreen,
             16 => self.weather = !self.weather,
+            MENU_COMMERCIALS => self.commercials = !self.commercials,
             _ => {}
         }
     }
