@@ -246,3 +246,62 @@ mod tests {
         assert_eq!(clean_title("VID_20231105_203344").as_deref(), Some("VID"));
     }
 }
+
+// ---------------------------------------------------------------- commercial breaks
+
+/// A break is due once `elapsed` seconds of program time have piled up since the last one.
+pub fn break_due(elapsed: f64, min_gap: f64) -> bool {
+    elapsed >= min_gap.max(1.0)
+}
+
+/// Seed for the ad pick of channel `ch`'s `n`th break: stable across restarts.
+pub fn break_seed(ch: usize, n: u64) -> u64 {
+    (ch as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ n.wrapping_mul(0xD1B5_4A32_D192_ED03) ^ 0xAD5_0F_F1CE
+}
+
+/// `count` indices into a pool of `pool` ads, deterministic in `seed`. Distinct while the pool is
+/// big enough; otherwise the shuffled pool repeats.
+pub fn pick_ads(pool: usize, count: usize, seed: u64) -> Vec<usize> {
+    if pool == 0 {
+        return Vec::new();
+    }
+    let mut idx: Vec<usize> = (0..pool).collect();
+    let mut r = seed | 1;
+    for i in (1..pool).rev() {
+        r = r.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        idx.swap(i, ((r >> 33) % (i as u64 + 1)) as usize);
+    }
+    (0..count).map(|k| idx[k % pool]).collect()
+}
+
+#[cfg(test)]
+mod commercial_tests {
+    use super::*;
+
+    #[test]
+    fn break_due_threshold() {
+        assert!(!break_due(299.0, 300.0));
+        assert!(break_due(300.0, 300.0));
+        assert!(break_due(1.0, 0.0)); // zero gap still needs some program time
+        assert!(!break_due(0.0, 0.0));
+    }
+
+    #[test]
+    fn pick_is_deterministic_and_distinct() {
+        let a = pick_ads(10, 3, break_seed(4, 2));
+        assert_eq!(a, pick_ads(10, 3, break_seed(4, 2)));
+        assert_eq!(a.len(), 3);
+        assert!(a[0] != a[1] && a[1] != a[2] && a[0] != a[2]);
+        assert!(a.iter().all(|&i| i < 10));
+        assert_ne!(break_seed(4, 2), break_seed(5, 2));
+        assert_ne!(break_seed(4, 2), break_seed(4, 3));
+    }
+
+    #[test]
+    fn pick_small_pool_repeats() {
+        let a = pick_ads(2, 5, 7);
+        assert_eq!(a.len(), 5);
+        assert!(a.iter().all(|&i| i < 2));
+        assert!(pick_ads(0, 3, 1).is_empty());
+    }
+}

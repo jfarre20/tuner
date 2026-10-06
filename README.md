@@ -46,6 +46,8 @@ The CRT pass is optional on both.
   (fixed per channel number); networks without a PNG, or every channel when you have no logo
   folder at all, get a drawn station bug and a made-up call sign. About half show a translucent logo bug in a corner, a quarter run a
   small clock, a fifth run a lower-third news crawl with headlines from `assets/headlines.txt`.
+- **Commercial breaks.** Point `commercial_dir` at a folder of ad clips and every ~5 minutes of
+  program time a break of a few ads plays (same breaks after restarts). Ads never show as now/next.
 - **Station idents.** A bumper from `<idents folder>\<Network>\` plays between programs, matched to
   the channel's network folder when one exists. The guide and banner skip idents when saying what's on.
 - **WeatherStar 3000.** The last channel is [ws3kp](https://github.com/netbymatt/ws3kp) (bundled,
@@ -147,6 +149,10 @@ menu doesn't edit:
 | --- | --- |
 | `logo_dirs` | `;`-separated folders of PNG network logos. The file stem is the network name (`MTV (US).png` is `MTV`) |
 | `bumper_dir` | Folder tree of idents, one subfolder per network. Subfolders without a logo still become networks |
+| `commercials` | Commercial breaks on/off (also in the menu; needs a restart) |
+| `commercial_dir` | Folder (subfolders included) of ad clips; empty = no commercials |
+| `commercial_break_secs` | Program time between breaks, default 300 |
+| `commercials_per_break` | Ads per break, default 3 |
 | `weather` | WeatherStar channel on/off (after the last regular channel) |
 | `weather_url` | Empty = the bundled page; set it to show some other page on that channel instead |
 | `fullscreen` | Start fullscreen (F11 / Alt+Enter toggles and saves it) |

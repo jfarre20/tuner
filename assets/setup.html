@@ -71,7 +71,7 @@
 <section id="welcome" class="wiz-only">
   <h2>Welcome</h2>
   <p style="font-size:16px;margin:6px 0 10px">This turns a folder of video files into a cable box: always-on channels you flip through, snow in between, a Prevue-style guide. Nothing is uploaded or rearranged; it only reads your files.</p>
-  <p class="hint">The next screens ask for your video folder (required) and a few optional extras: network logos, station idents, hold music, a WeatherStar channel, and how the picture should look. Everything can be changed later in this tool, or in the tuner with the <b>S</b> key.</p>
+  <p class="hint">The next screens ask for your video folder (required) and a few optional extras: network logos, station idents, a commercials folder, hold music, a WeatherStar channel, and how the picture should look. Everything can be changed later in this tool, or in the tuner with the <b>S</b> key.</p>
 </section>
 
 <section id="folders">
@@ -82,6 +82,9 @@
     <label>Channels to deal it across</label><input type="number" id="channels" min="1" max="999"><span class="hint">Lineup channels below add to this if numbered higher.</span>
     <label>Logo folders</label><input type="text" id="logo_dirs" placeholder="folder;folder"><button class="small" data-browse="logo_dirs" data-append="1">Add…</button>
     <label>Station idents</label><input type="text" id="bumper_dir"><button class="small" data-browse="bumper_dir">Browse…</button>
+    <label>Commercials folder</label><input type="text" id="commercial_dir" placeholder="optional folder of ad clips"><button class="small" data-browse="commercial_dir">Browse…</button>
+    <label>Break every (seconds)</label><input type="number" id="commercial_break_secs" min="30" max="7200"><span class="hint">Program time between ad breaks.</span>
+    <label>Ads per break</label><input type="number" id="commercials_per_break" min="1" max="20">
     <label>Hold music</label><input type="text" id="music_dir"><button class="small" data-browse="music_dir">Browse…</button>
   </div>
   <div class="hint">Logo PNG file names become network names (<code>MTV (US).png</code> → MTV). Idents: one subfolder per network, matched by name.</div>
@@ -118,12 +121,13 @@
 
 <section id="features">
   <h2>Features</h2>
-  <div class="hint wiz-only" style="margin:0 0 10px">Logo bugs, corner clocks and news crawls need the logo folder; idents need the idents folder; hold music needs the music folder. They quietly do nothing otherwise.</div>
+  <div class="hint wiz-only" style="margin:0 0 10px">Logo bugs, corner clocks and news crawls need the logo folder; idents need the idents folder; commercials need the commercials folder; hold music needs the music folder. They quietly do nothing otherwise.</div>
   <div class="toggles">
     <label><input type="checkbox" id="logos"> Channel logo bugs</label>
     <label><input type="checkbox" id="clocks"> Corner clocks (news hours)</label>
     <label><input type="checkbox" id="ticker"> News tickers</label>
     <label><input type="checkbox" id="bumpers"> Station idents between programs</label>
+    <label><input type="checkbox" id="commercials"> Commercial breaks between programs</label>
     <label><input type="checkbox" id="snow"> Snow between channels</label>
     <label><input type="checkbox" id="music"> Hold music on the Prevue channel</label>
     <label><input type="checkbox" id="clock_24h"> 24-hour clock</label>
@@ -150,9 +154,9 @@
 <script>
 const $ = id => document.getElementById(id);
 const post = o => window.chrome && window.chrome.webview && window.chrome.webview.postMessage(o);
-const BOOLS = ['crt','fullscreen','weather','logos','clocks','ticker','bumpers','snow','music','clock_24h'];
-const TEXTS = ['content_dir','logo_dirs','bumper_dir','music_dir','weather_url','weather_zip'];
-const NUMS = ['channels','crt_curve','crt_scan','crt_noise','crt_vignette','overscan','aspect','hud'];
+const BOOLS = ['crt','fullscreen','weather','logos','clocks','ticker','bumpers','commercials','snow','music','clock_24h'];
+const TEXTS = ['content_dir','logo_dirs','bumper_dir','commercial_dir','music_dir','weather_url','weather_zip'];
+const NUMS = ['channels','crt_curve','crt_scan','crt_noise','crt_vignette','overscan','aspect','hud','commercial_break_secs','commercials_per_break'];
 let state = { settings: {}, lineup: { channels: [] }, logos: [] };
 let dirty = false;
 
