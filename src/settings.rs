@@ -40,6 +40,17 @@ pub struct Settings {
     pub content_dir: String, // library folder (CLI bare argument overrides)
     pub channels: usize,     // auto-dealt channel count (--channels overrides)
     pub music_dir: String,   // hold music (--music overrides)
+    pub last_channel: usize, // resumed at launch unless --start is given
+    pub volume: u32,         // 0..=VOL_MAX, restored at launch
+    pub muted: bool,
+}
+
+/// Matches VOL_DEFAULT in main.rs (not imported to avoid a circular dependency).
+pub const VOLUME_DEFAULT: u32 = 12;
+
+/// Channel to start on: an explicit `--start` wins, else the remembered one. Never 0 (the guide).
+pub fn pick_start(cli: Option<usize>, last: usize) -> usize {
+    cli.unwrap_or(last).max(1)
 }
 
 pub const MUSIC_DIR: &str = "";
@@ -116,6 +127,9 @@ impl Default for Settings {
             content_dir: "content".into(),
             channels: 20,
             music_dir: MUSIC_DIR.into(),
+            last_channel: 1,
+            volume: VOLUME_DEFAULT,
+            muted: false,
         }
     }
 }
@@ -355,3 +369,36 @@ pub fn geocode_zip(zip: &str) -> Option<(f64, f64, String)> {
     Some((lat, lon, name))
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_settings_file_gets_defaults() {
+        let s: Settings = serde_json::from_str(r#"{"crt": true, "channels": 7}"#).unwrap();
+        assert!(s.crt);
+        assert_eq!(s.channels, 7);
+        assert_eq!(s.last_channel, 1);
+        assert_eq!(s.volume, VOLUME_DEFAULT);
+        assert!(!s.muted);
+    }
+
+    #[test]
+    fn new_fields_round_trip() {
+        let mut s = Settings::default();
+        s.last_channel = 9;
+        s.volume = 3;
+        s.muted = true;
+        let r: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!((r.last_channel, r.volume, r.muted), (9, 3, true));
+    }
+
+    #[test]
+    fn start_channel_choice() {
+        assert_eq!(pick_start(None, 5), 5);
+        assert_eq!(pick_start(Some(2), 5), 2);
+        assert_eq!(pick_start(None, 0), 1);
+        assert_eq!(pick_start(Some(0), 5), 1);
+    }
+}
